@@ -1183,6 +1183,82 @@ canvas#chart { height: 210px !important; display: block; width: 100% !important;
     </div>
   </div>
 
+  <!-- グラフ -->
+  <div class="card chart-card">
+    <div class="chart-header">
+      <span class="card-label">履歴グラフ</span>
+      <span style="font-size:0.88rem;color:var(--text-secondary);font-family:'DM Mono',monospace;font-weight:600;" id="chartUnitLabel">--</span>
+    </div>
+    <div class="chart-tabs-stack">
+      <div class="chart-tabs">
+        <button class="chart-tab active temp" onclick="switchChart('temp')">気温</button>
+        <button class="chart-tab hum" onclick="switchChart('hum')">湿度</button>
+        <button class="chart-tab vpd" onclick="switchChart('vpd')">飽差</button>
+        <button class="chart-tab co2" onclick="switchChart('co2')">CO2</button>
+        <button class="chart-tab solar" id="chartTabSolar" style="display:none;" onclick="switchChart('solar')">日射</button>
+      </div>
+      <div class="chart-tabs">
+        <button class="chart-tab soiltemp" onclick="switchChart('soiltemp')">地温</button>
+        <button class="chart-tab soil" onclick="switchChart('soil')">水分</button>
+        <button class="chart-tab soilec" onclick="switchChart('soilec')">EC</button>
+        <button class="chart-tab soilph" onclick="switchChart('soilph')">pH</button>
+      </div>
+    </div>
+    <!-- 凡例（気温・湿度タブの時のみ表示） -->
+    <div id="chartLegend" style="display:none;flex-wrap:wrap;row-gap:4px;padding:0 20px;margin:0 0 10px;gap:18px;font-size:0.95rem;align-items:center;">
+      <span style="display:inline-flex;align-items:center;gap:5px;">
+        <span id="legendDot1" style="width:14px;height:3px;border-radius:2px;background:#007aff;display:inline-block;"></span>
+        <span style="color:var(--text-secondary);">北側</span>
+      </span>
+      <span style="display:inline-flex;align-items:center;gap:5px;">
+        <span id="legendDot2" style="width:14px;height:3px;border-radius:2px;background:#ff6b35;display:inline-block;"></span>
+        <span style="color:var(--text-secondary);">南側</span>
+      </span>
+      <!-- ボイラーの設定温度（参謀の日誌 0038・早朝 0041・温水 0054）。気温タブで記録があるときだけ -->
+      <span id="legendBoiler" style="display:none;align-items:flex-start;gap:5px;">
+        <span style="flex:0 0 14px;width:14px;height:0;border-top:2px dashed #c2410c;display:inline-block;margin-top:0.7em;"></span>
+        <span id="legendBoilerText" style="color:#c2410c;"></span>
+      </span>
+      <!-- 保温: 中ホロ（東側・西側）を閉めていた時間の帯と中サイド（参謀の日誌 0048・0050）。記録があるときだけ -->
+      <span id="legendCurtain" style="display:none;align-items:center;gap:5px;flex-wrap:wrap;">
+        <span id="legendCurtainText" style="color:#334155;"></span>
+        <!-- 帯の色見本（その日のグラフに出ている色だけ） -->
+        <span id="legendCurtainSwatches" style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;"></span>
+      </span>
+    </div>
+    <div class="chart-wrap">
+      <!-- Y軸（固定表示） -->
+      <div class="chart-yaxis">
+        <canvas id="chartYAxis"></canvas>
+      </div>
+      <!-- スクロールエリア -->
+      <div class="chart-scroll" id="chartWrap">
+        <div class="chart-canvas-inner" id="chartInner">
+          <canvas id="chart" style="display:block; width:100%; height:180px;"></canvas>
+          <div class="chart-cursor-line" id="chartCursorLine"></div>
+          <div class="chart-cursor-dot" id="chartCursorDot1"></div>
+          <div class="chart-cursor-dot" id="chartCursorDot2"></div>
+        </div>
+      </div>
+      <div class="chart-tip" id="chartTip" role="status" aria-live="polite"></div>
+    </div>
+    <div class="chart-events" id="chartEvents" aria-label="グラフの期間内の作業"></div>
+    <div class="chart-info">
+      <div class="chart-info-item">
+        <div class="chart-info-label">最高</div>
+        <div class="chart-info-val" id="chartMax">--</div>
+      </div>
+      <div class="chart-info-item">
+        <div class="chart-info-label">平均</div>
+        <div class="chart-info-val" id="chartAvg">--</div>
+      </div>
+      <div class="chart-info-item">
+        <div class="chart-info-label">最低</div>
+        <div class="chart-info-val" id="chartMin">--</div>
+      </div>
+    </div>
+  </div>
+
   <!-- ⚗️ 毎朝の水やり前 pH: 水やりで上がって1日かけて戻る上下ではなく、基準の値が下がっていないかを見る。0030 が未適用・データ無しなら出さない -->
   <div class="card" id="phMorningCard" style="display:none;padding:20px;">
     <div class="card-head-row"><span class="section-title">⚗️ 朝の pH（水やり前）</span></div>
@@ -1266,82 +1342,6 @@ canvas#chart { height: 210px !important; display: block; width: 100% !important;
         </p>
       </div>
     </details>
-  </div>
-
-  <!-- グラフ -->
-  <div class="card chart-card">
-    <div class="chart-header">
-      <span class="card-label">履歴グラフ</span>
-      <span style="font-size:0.88rem;color:var(--text-secondary);font-family:'DM Mono',monospace;font-weight:600;" id="chartUnitLabel">--</span>
-    </div>
-    <div class="chart-tabs-stack">
-      <div class="chart-tabs">
-        <button class="chart-tab active temp" onclick="switchChart('temp')">気温</button>
-        <button class="chart-tab hum" onclick="switchChart('hum')">湿度</button>
-        <button class="chart-tab vpd" onclick="switchChart('vpd')">飽差</button>
-        <button class="chart-tab co2" onclick="switchChart('co2')">CO2</button>
-        <button class="chart-tab solar" id="chartTabSolar" style="display:none;" onclick="switchChart('solar')">日射</button>
-      </div>
-      <div class="chart-tabs">
-        <button class="chart-tab soiltemp" onclick="switchChart('soiltemp')">地温</button>
-        <button class="chart-tab soil" onclick="switchChart('soil')">水分</button>
-        <button class="chart-tab soilec" onclick="switchChart('soilec')">EC</button>
-        <button class="chart-tab soilph" onclick="switchChart('soilph')">pH</button>
-      </div>
-    </div>
-    <!-- 凡例（気温・湿度タブの時のみ表示） -->
-    <div id="chartLegend" style="display:none;flex-wrap:wrap;row-gap:4px;padding:0 20px;margin:0 0 10px;gap:18px;font-size:0.95rem;align-items:center;">
-      <span style="display:inline-flex;align-items:center;gap:5px;">
-        <span id="legendDot1" style="width:14px;height:3px;border-radius:2px;background:#007aff;display:inline-block;"></span>
-        <span style="color:var(--text-secondary);">北側</span>
-      </span>
-      <span style="display:inline-flex;align-items:center;gap:5px;">
-        <span id="legendDot2" style="width:14px;height:3px;border-radius:2px;background:#ff6b35;display:inline-block;"></span>
-        <span style="color:var(--text-secondary);">南側</span>
-      </span>
-      <!-- ボイラーの設定温度（参謀の日誌 0038・早朝 0041・温水 0054）。気温タブで記録があるときだけ -->
-      <span id="legendBoiler" style="display:none;align-items:flex-start;gap:5px;">
-        <span style="flex:0 0 14px;width:14px;height:0;border-top:2px dashed #c2410c;display:inline-block;margin-top:0.7em;"></span>
-        <span id="legendBoilerText" style="color:#c2410c;"></span>
-      </span>
-      <!-- 保温: 中ホロ（東側・西側）を閉めていた時間の帯と中サイド（参謀の日誌 0048・0050）。記録があるときだけ -->
-      <span id="legendCurtain" style="display:none;align-items:center;gap:5px;flex-wrap:wrap;">
-        <span id="legendCurtainText" style="color:#334155;"></span>
-        <!-- 帯の色見本（その日のグラフに出ている色だけ） -->
-        <span id="legendCurtainSwatches" style="display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;"></span>
-      </span>
-    </div>
-    <div class="chart-wrap">
-      <!-- Y軸（固定表示） -->
-      <div class="chart-yaxis">
-        <canvas id="chartYAxis"></canvas>
-      </div>
-      <!-- スクロールエリア -->
-      <div class="chart-scroll" id="chartWrap">
-        <div class="chart-canvas-inner" id="chartInner">
-          <canvas id="chart" style="display:block; width:100%; height:180px;"></canvas>
-          <div class="chart-cursor-line" id="chartCursorLine"></div>
-          <div class="chart-cursor-dot" id="chartCursorDot1"></div>
-          <div class="chart-cursor-dot" id="chartCursorDot2"></div>
-        </div>
-      </div>
-      <div class="chart-tip" id="chartTip" role="status" aria-live="polite"></div>
-    </div>
-    <div class="chart-events" id="chartEvents" aria-label="グラフの期間内の作業"></div>
-    <div class="chart-info">
-      <div class="chart-info-item">
-        <div class="chart-info-label">最高</div>
-        <div class="chart-info-val" id="chartMax">--</div>
-      </div>
-      <div class="chart-info-item">
-        <div class="chart-info-label">平均</div>
-        <div class="chart-info-val" id="chartAvg">--</div>
-      </div>
-      <div class="chart-info-item">
-        <div class="chart-info-label">最低</div>
-        <div class="chart-info-val" id="chartMin">--</div>
-      </div>
-    </div>
   </div>
 
   <!-- 夜の高湿度: 湿度90%以上が何時間続いたか (灰色かび病などは「濡れたままの長さ」で決まる) -->
