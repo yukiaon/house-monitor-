@@ -5053,12 +5053,19 @@ let deviceHealth = {};   // key → 最新の診断レコード
 
 async function fetchDeviceHealth() {
   try {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/get_device_health_recent`, {
+    // センサーごとの最後の1件だけを取る (止まってから日が経っていても拾える。最大14日)
+    // 以前は get_device_health_recent で14日ぶん全部 (約2万行) を取っていたが、
+    // 匿名ユーザーの時間制限 (3秒) を超えて 500 になり、原因の表示が出ていなかった
+    const rpc = (name, body) => fetch(`${SUPABASE_URL}/rest/v1/rpc/${name}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'apikey': SUPABASE_ANON_KEY },
-      // 14日ぶん取る。止まってから日が経っていても最後の1件を拾うため
-      body: JSON.stringify({ p_hours: 336 }),
+      body: JSON.stringify(body),
     });
+    let res = await rpc('get_device_health_latest', {});
+    if (res.status === 404) {
+      // 新しい関数がまだ DB に無いときの予備: 直近24時間ぶん (これなら時間内に返る)
+      res = await rpc('get_device_health_recent', { p_hours: 24 });
+    }
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const rows = await res.json();          // recorded_at の新しい順
     const byDevice = {};
