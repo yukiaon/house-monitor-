@@ -1764,20 +1764,29 @@ function calcVPD(temp, hum) {
   return 217 * es / (temp + 273.15) * (1 - hum / 100);
 }
 
+// ntfy へ通知を送る。
+// HTTP ヘッダー(Title)には日本語や絵文字を入れられない(fetch が ISO-8859-1 以外を拒否して例外になる)ので、
+// ntfy の「JSON で送る」方式(ルート URL に topic/title/message/priority を JSON で POST)を使う。
+// Content-Type を付けない(text/plain 扱い)ことで CORS の事前確認(preflight)も起きない。
+// 通知本文には個人情報を入れないこと(トピック名を知っていれば誰でも読める)。
+const NTFY_PRIORITY = { min: 1, low: 2, default: 3, high: 4, urgent: 5 };
 async function sendNtfy(title, body, priority = 'default') {
   try {
-    await fetch(`https://ntfy.sh/${NTFY_TOPIC}`, {
+    const res = await fetch('https://ntfy.sh/', {
       method: 'POST',
-      headers: {
-        'Title': title,
-        'Priority': priority,
-        'Content-Type': 'text/plain; charset=utf-8'
-      },
-      body: body
+      body: JSON.stringify({
+        topic: NTFY_TOPIC,
+        title: String(title).slice(0, 200),
+        message: String(body).slice(0, 2000),
+        priority: NTFY_PRIORITY[priority] || 3
+      })
     });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
     console.log('📲 ntfy送信:', title);
+    return true;
   } catch(e) {
     console.log('ntfy送信失敗:', e);
+    return false;
   }
 }
 
