@@ -122,6 +122,8 @@ body {
 .sensor-pill.warn  .pill-dot { background: var(--accent-orange); }
 .sensor-pill.error .pill-dot { background: var(--accent-red); animation: pulse 1.5s infinite; }
 .sensor-pill.idle  .pill-dot { background: var(--text-tertiary); }
+.sensor-pill.maint { background: rgba(0,0,0,0.05);    color: var(--text-secondary); }
+.sensor-pill.maint .pill-dot { background: var(--text-tertiary); }
 
 /* コンテンツ共通 */
 .content {
@@ -3912,17 +3914,19 @@ function buildScoreDescription(result) {
 
   // 両軸あり：弱点を指摘
   const u = result.upper, r = result.root;
+  // CO2 が読めていない (点検中・停止) ときは、空気の項目に CO2 を挙げない
+  const airNames = result.co2 === null ? '気温・飽差' : '気温・飽差・CO2';
   const diff = Math.abs(u - r);
 
   if (result.total >= 85) {
     return outOfBandItems(result).length === 0 ? '今の値はすべて目安の範囲です。' : '空気も土も、おおむね目安の範囲です。';
   } else if (result.total >= 70) {
     if (diff < 10) return '空気も土も、おおむね目安の範囲です。';
-    return (u < r) ? '空気の側が少し目安から外れています。気温・飽差・CO2 を確かめてください。'
+    return (u < r) ? '空気の側が少し目安から外れています。' + airNames + ' を確かめてください。'
                    : '土の側が少し目安から外れています。地温・水分・EC を確かめてください。';
   } else if (result.total >= 50) {
     if (diff < 10) return '空気も土も、目安から外れている項目があります。';
-    return (u < r) ? '空気の側（気温・飽差・CO2）が目安から外れています。'
+    return (u < r) ? '空気の側（' + airNames + '）が目安から外れています。'
                    : '土の側（地温・水分・EC）が目安から外れています。';
   } else {
     return 'いくつもの項目が目安から外れています。下のカードで確かめてください。';
@@ -4018,6 +4022,21 @@ function hasValidField(r, fields) {
   return false;
 }
 
+// ===== 点検中のセンサー =====
+// センサーを外して点検・修理しているあいだ、ここに書く。そのセンサーは
+//   ・上のピルと値のところを「点検中」にする（止まる前の古い値は出さない）
+//   ・「センサーが止まっています」のバナーと ntfy の停止通知を出さない
+// since より新しい値が届いたら自動で外れる（書き換え忘れても、直れば普通の表示に戻る）
+// 2026-12-10: CO2 (esp32_04) の SCD41 が自己テスト異常 (0x00C4)・CO2=0。12/9 18:40 から止まっている
+const SENSOR_MAINTENANCE = {
+  co2: { since: '2026-12-09T18:40:00+09:00', note: 'センサー点検中' },
+};
+function inMaintenance(key, lastTime) {
+  const m = SENSOR_MAINTENANCE[key];
+  if (!m) return false;
+  return !lastTime || isNaN(lastTime) || lastTime.getTime() < new Date(m.since).getTime();
+}
+
 // 直近のレコード（降順想定）から条件を満たす最新時刻を返す
 function findLastSeen(records, fields) {
   for (const r of records) {
@@ -4062,6 +4081,14 @@ function formatElapsed(diffMin) {
 function updateOneSensor(key, lastTime) {
   const pill    = document.getElementById('pill-' + key);
   const elapsed = document.getElementById('pill-' + key + '-elapsed');
+
+  if (inMaintenance(key, lastTime)) {
+    // 点検中: 灰色で「点検中」。停止の通知・バナーは出さない
+    pill.className = 'sensor-pill maint';
+    elapsed.textContent = '点検中';
+    notifiedLevels[key] = 0;
+    return { state: 'maint', diffMin: Infinity, lastTime: lastTime || null };
+  }
 
   if (!lastTime || isNaN(lastTime)) {
     // 48時間以内に1度も受信なし → idle表示（通知はしない）
@@ -4162,7 +4189,7 @@ function updateOfflineBanner(results) {
 
   for (const key of SENSOR_KEYS) {
     const r = results[key];
-    if (!r || r.state === 'ok') continue;
+    if (!r || r.state === 'ok' || r.state === 'maint') continue;
 
     // スマホで折り返さないよう、見出しは短くする
     const name = SENSOR_NAMES[key];
@@ -4726,7 +4753,7 @@ async function renderSolar(rows) {
   // ---- CO2 (日の出1時間後〜日没1時間前) ----
   const co2Window = now >= sun.rise + 3600000 && now <= sun.set - 3600000;
   if (!co2Window) setChip('lightRowCo2', '夜・朝夕（評価しない）', 'status-wait');
-  else if (co2Now == null) setChip('lightRowCo2', '--', 'status-wait');
+  else if (co2Now == null) setChip('lightRowCo2', inMaintenance('co2', findLastSeen(rows, ['d7'])) ? SENSOR_MAINTENANCE.co2.note : '--', 'status-wait');
   else if (co2Now < 400) {
     setChip('lightRowCo2', '外気より低い（不足）', 'status-warn');
     issues.push([4, '日中のCO2が外気より低くなっています', '外気並み（400ppm）以上を保つと増収した記録があります（岩手県・宮崎県）']);
@@ -5246,8 +5273,12 @@ async function fetchData() {
 
     // CO2 (d7) は環境チャンネルから直近の有効値を探す
     const latestCo2Record = data.find(d => d.d7 !== undefined && d.d7 !== null && d.d7 !== '' && !isNaN(parseFloat(d.d7)));
-    const co2 = latestCo2Record ? parseFloat(latestCo2Record.d7) : NaN;
-    console.log('💨 d7(co2):', latestCo2Record?.d7, '→ parsed:', co2);
+    // 止まっている (最後の受信から sensorStale.stop 分超え) か点検中なら、古い値を今の値として使わない
+    //   (表示・点数・アドバイスのどれにも入れない。グラフの過去の線はそのまま)
+    const co2State = sensorResults.co2 ? sensorResults.co2.state : 'idle';
+    const co2Usable = co2State === 'ok' || co2State === 'warn';
+    const co2 = (latestCo2Record && co2Usable) ? parseFloat(latestCo2Record.d7) : NaN;
+    console.log('💨 d7(co2):', latestCo2Record?.d7, '→ parsed:', co2, 'state=', co2State);
 
     console.log('🏠 sensor1:', t1, h1, 'online=', u1Online);
     console.log('🏠 sensor2:', t2, h2, 'online=', u2Online);
@@ -5454,8 +5485,10 @@ async function fetchData() {
       document.getElementById('co2Status').className = 'metric-status ' + cClass;
     } else {
       document.getElementById('co2Val').innerHTML = '--<span class="metric-unit">ppm</span>';
-      document.getElementById('co2Status').textContent = '--';
-      document.getElementById('co2Status').className = 'metric-status status-normal';
+      const stText = co2State === 'maint' ? '🔧 ' + SENSOR_MAINTENANCE.co2.note
+                   : (co2State === 'error' || co2State === 'idle') ? '📵 センサーが止まっています' : '--';
+      document.getElementById('co2Status').textContent = stText;
+      document.getElementById('co2Status').className = 'metric-status ' + (stText === '--' ? 'status-normal' : 'status-wait');
     }
 
     renderSolar(data);   // ☀️ 日射 (データが届いていれば出す)
