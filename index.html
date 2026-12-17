@@ -609,6 +609,27 @@ small { font-size: 0.8rem; }
 .chart-tab.active.vpd  { background: rgba(175,82,222,0.12); color: var(--accent-vpd); }
 .chart-tab.active.co2  { background: rgba(90,200,250,0.15); color: #0a84d6; }
 .chart-tab.active.solar { background: rgba(245,158,11,0.15); color: #d97706; }
+.chart-tab.active.airset, .chart-tab.active.soilset { background: rgba(28,28,30,0.08); color: var(--text-primary); }
+/* 全部を重ねる: 線の見分け方と札 */
+.chart-all { padding: 4px 20px 0; }
+.chart-all-note { font-size: 0.82rem; color: var(--text-tertiary); line-height: 1.45; padding-top: 4px; }
+.chart-all-chips { display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); gap: 6px; padding-top: 10px; }
+.chart-all-chips.four { --cols: 4; }
+@media (max-width: 480px) { .chart-all-chips.four { --cols: 2; } }   /* スマホでは 2×2（4 つ並べると文字が切れる） */
+.chart-all-chip {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 0; text-align: left; cursor: pointer;
+  font: inherit; padding: 7px 8px; border-radius: 10px; border: 1.5px solid var(--c); background: #fff;
+}
+.chart-all-chip.off { border-color: rgba(0,0,0,0.1); background: rgba(120,120,128,0.08); }
+.chart-all-chip.off > span { opacity: 0.4; }
+.chart-all-chip-top { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.chart-all-chip-top i { flex: 0 0 16px; width: 16px; height: 0; border-top: 3px solid var(--c); border-radius: 2px; }
+.chart-all-chip-top i.dash { border-top-style: dashed; }
+.chart-all-chip-name { font-size: 0.9rem; font-weight: 600; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chart-all-chip-val { font-family: 'DM Mono', monospace; font-size: 1.1rem; font-weight: 600; color: var(--c); white-space: nowrap; }
+.chart-all-chip-val small { font-size: 0.72rem; font-weight: 500; color: var(--text-secondary); margin-left: 1px; }
+.chart-all-chip-val.none { font-family: inherit; font-size: 0.82rem; color: var(--text-tertiary); white-space: normal; line-height: 1.3; }
+.chart-all-chip-range { font-family: 'DM Mono', monospace; font-size: 0.72rem; color: var(--text-tertiary); line-height: 1.3; }   /* 狭いときは「〜」で折り返す（切らない） */
 .light-headline { border-radius: 10px; padding: 10px 12px; margin: 6px 0 10px; }
 .light-headline-title { font-size: 1.15rem; font-weight: 700; }
 .light-headline-sub { font-size: 0.95rem; margin-top: 2px; opacity: 0.85; }
@@ -1205,6 +1226,11 @@ canvas#chart { height: 210px !important; display: block; width: 100% !important;
         <button class="chart-tab soilec" onclick="switchChart('soilec')">EC</button>
         <button class="chart-tab soilph" onclick="switchChart('soilph')">pH</button>
       </div>
+      <!-- 重ねて見る（2026-12-17 オーナー「気温と湿度と日射を1セットに、地温と水分とECとpHを1セットにまとめたグラフで」） -->
+      <div class="chart-tabs">
+        <button class="chart-tab airset" onclick="switchChart('airset')">空気まとめ</button>
+        <button class="chart-tab soilset" onclick="switchChart('soilset')">土まとめ</button>
+      </div>
     </div>
     <!-- 凡例（気温・湿度タブの時のみ表示） -->
     <div id="chartLegend" style="display:none;flex-wrap:wrap;row-gap:4px;padding:0 20px;margin:0 0 10px;gap:18px;font-size:0.95rem;align-items:center;">
@@ -1245,7 +1271,13 @@ canvas#chart { height: 210px !important; display: block; width: 100% !important;
       <div class="chart-tip" id="chartTip" role="status" aria-live="polite"></div>
     </div>
     <div class="chart-events" id="chartEvents" aria-label="グラフの期間内の作業"></div>
-    <div class="chart-info">
+    <!-- 全部を重ねる のときだけ: 線の見分け方と、線を消す・出す札 -->
+    <div id="chartAllBox" class="chart-all" style="display:none;">
+      <div class="chart-all-note">単位がちがうので、線の高さは項目ごとの48時間の最低〜最高に合わせています（動きの小さい項目は平らに見えます）。値はグラフをなぞると出ます</div>
+      <div id="chartAllChips" class="chart-all-chips"></div>
+      <div class="chart-all-note">札をさわると、その線を消す・出す。札の数字はいまの値、下の小さい数字は48時間の最低〜最高</div>
+    </div>
+    <div class="chart-info" id="chartInfo">
       <div class="chart-info-item">
         <div class="chart-info-label">最高</div>
         <div class="chart-info-val" id="chartMax">--</div>
@@ -1810,7 +1842,17 @@ function drawYAxis(min, max, displayH, dpr, digits = 0, unit = '') {
 
   // 単位ラベル（グラフヘッダー右に表示）
   const unitEl = document.getElementById('chartUnitLabel');
-  if (unitEl) unitEl.textContent = unit ? `単位: ${unit}` : '';
+  const setMode = chartMode === 'airset' || chartMode === 'soilset';
+  if (unitEl) unitEl.textContent = setMode ? '' : unit ? `単位: ${unit}` : '';
+  if (setMode) {
+    // まとめ: 単位がばらばらなので縦の数字は出さない（値は吹き出しと札で）。上が高い・下が低いだけ示す
+    yC.fillStyle = 'rgba(0,0,0,0.45)';
+    yC.font = '14px DM Sans, sans-serif';
+    yC.textAlign = 'right';
+    yC.fillText('高', w - 6, pad.top + 6);
+    yC.fillText('低', w - 6, displayH - pad.bottom);
+    return;
+  }
 
   for (let i = 0; i <= 4; i++) {
     const y = pad.top + (ch / 4) * i;
@@ -1881,6 +1923,9 @@ function drawChart(data, color, unit, retry = 0) {
   else pad_range = 1;
   let min = Math.min(...validData) - pad_range;
   let max = Math.max(...validData) + pad_range;
+  // まとめ: 各項目を 0〜1 にそろえて描くので、縦の範囲は 0〜1（線の太さぶん少し広げる）
+  const allSeries = chartMode === 'airset' || chartMode === 'soilset' ? chartAllSeries(chartMode) : null;
+  if (allSeries) { min = -0.04; max = 1.04; }
   // 各モードで最適域が必ず可視範囲に含まれるよう補正
   if (chartMode === 'vpd') {
     min = Math.min(min, 0);
@@ -1978,7 +2023,7 @@ function drawChart(data, color, unit, retry = 0) {
 
   // X軸時刻ラベル（24時間 = 3時間ごと）
   // 土壌系モードは別チャンネル取得なので別の時間軸を使う
-  const labelsForX = (chartMode === 'soiltemp' || chartMode === 'soil' || chartMode === 'soilec' || chartMode === 'soilph')
+  const labelsForX = (chartMode === 'soiltemp' || chartMode === 'soil' || chartMode === 'soilec' || chartMode === 'soilph' || chartMode === 'soilset')
     ? soilTimeLabels : timeLabels;
 
   // 中ホロを閉めていた時間（参謀の日誌 0048・東西は 0050）: 上から下まで薄い色の帯で、色で区別する
@@ -2042,7 +2087,7 @@ function drawChart(data, color, unit, retry = 0) {
 
   // ===== 線・グラデーション・最新点を描く共通関数 =====
   // arr: 値配列 / lineColor: 線色 / fillColor: グラデ色（nullなら塗りなし）
-  function drawSingleSeries(arr, lineColor, fillColor) {
+  function drawSingleSeries(arr, lineColor, fillColor, dash) {
     const valid = (arr || []).filter(v => v !== null && !isNaN(v));
     if (valid.length < 2) return;
 
@@ -2072,6 +2117,7 @@ function drawChart(data, color, unit, retry = 0) {
     ctx.strokeStyle = lineColor;
     ctx.lineWidth = 2.5;
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    ctx.setLineDash(dash || []);
     let started = false;
     arr.forEach((v, i) => {
       if (v === null || isNaN(v)) return;
@@ -2081,6 +2127,7 @@ function drawChart(data, color, unit, retry = 0) {
       else ctx.lineTo(x, y);
     });
     ctx.stroke();
+    ctx.setLineDash([]);
 
     // 最新点
     const lastIdx = arr.reduce((acc, v, i) => (v !== null && !isNaN(v)) ? i : acc, -1);
@@ -2126,6 +2173,9 @@ function drawChart(data, color, unit, retry = 0) {
   } else if (chartMode === 'hum') {
     drawSingleSeries(hum1History, '#007aff', '#007aff');   // 北側: 青（塗りあり）
     drawSingleSeries(hum2History, '#34c759', null);        // 南側: 緑（塗りなし）
+  } else if (allSeries) {
+    // まとめ: 項目ごとに 0〜1 にそろえた線。塗りはしない（重なって見えにくくなるため）。日射は点線（気温と色が近いので）
+    allSeries.filter(sr => !chartAllHidden.has(sr.key)).forEach(sr => drawSingleSeries(sr.norm, sr.color, null, sr.dash ? [7, 5] : null));
   } else {
     drawSingleSeries(data, color, color);
   }
@@ -2137,6 +2187,9 @@ function drawChart(data, color, unit, retry = 0) {
     tipSeries = [{ name: '北側', arr: temp1History, color: '#007aff' }, { name: '南側', arr: temp2History, color: '#ff6b35' }];
   } else if (chartMode === 'hum') {
     tipSeries = [{ name: '北側', arr: hum1History, color: '#007aff' }, { name: '南側', arr: hum2History, color: '#34c759' }];
+  } else if (allSeries) {
+    tipSeries = allSeries.filter(sr => !chartAllHidden.has(sr.key))
+      .map(sr => ({ name: sr.name, arr: sr.arr, norm: sr.norm, color: sr.color, unit: sr.unit, digits: sr.digits }));
   } else {
     tipSeries = [{ name: SINGLE_NAMES[chartMode] || '', arr: data, color }];
   }
@@ -2774,10 +2827,11 @@ function renderChartEvents() {
 
 function hideChartTip() {
   chartTipTime = null;
-  ['chartCursorLine', 'chartCursorDot1', 'chartCursorDot2', 'chartTip'].forEach(id => {
+  ['chartCursorLine', 'chartTip'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.display = 'none';
   });
+  document.querySelectorAll('.chart-cursor-dot').forEach(el => { el.style.display = 'none'; });
 }
 
 const isNum = (v) => v !== null && v !== undefined && !isNaN(v);
@@ -2801,7 +2855,15 @@ function showChartTipAt(idx, pointerY) {
   if (idx < 0) { hideChartTip(); return; }
 
   const line = document.getElementById('chartCursorLine');
-  const dots = [document.getElementById('chartCursorDot1'), document.getElementById('chartCursorDot2')];
+  // 点は系列の数だけ（全部を重ねる では 2 つより多い）。足りなければ作る
+  const inner = document.getElementById('chartInner');
+  while (inner.querySelectorAll('.chart-cursor-dot').length < g.series.length) {
+    const d = document.createElement('div');
+    d.className = 'chart-cursor-dot';
+    d.style.display = 'none';
+    inner.appendChild(d);
+  }
+  const dots = [...inner.querySelectorAll('.chart-cursor-dot')];
   const tip  = document.getElementById('chartTip');
   const outer = tip.parentElement;                       // .chart-wrap (スクロールしない)
   const scroller = document.getElementById('chartWrap'); // 横スクロールする枠
@@ -2837,13 +2899,14 @@ function showChartTipAt(idx, pointerY) {
     nameEl.textContent = sr.name;
     const valEl = document.createElement('span');
     valEl.className = 'chart-tip-val';
-    valEl.textContent = Number(v).toFixed(g.digits) + g.unit;
+    valEl.textContent = Number(v).toFixed(sr.digits !== undefined ? sr.digits : g.digits) + (sr.unit !== undefined ? sr.unit : g.unit);
     row.appendChild(nameEl); row.appendChild(valEl);
     tip.appendChild(row);
 
     const dot = dots[k];
     if (dot) {
-      const vy = g.pad.top + g.ch - ((v - g.min) / g.range) * g.ch;
+      const yv = sr.norm ? sr.norm[idx] : v;   // 全部を重ねる は 0〜1 にそろえた値の位置に置く
+      const vy = g.pad.top + g.ch - ((yv - g.min) / g.range) * g.ch;
       dot.style.left = px + 'px';
       dot.style.top  = (vy * sy) + 'px';
       dot.style.background = sr.color;
@@ -3075,6 +3138,97 @@ if (document.readyState === 'loading') {
   initTabScrollIndicator();
 }
 
+// ===== 全部を重ねる（2026-12-17）=====
+// 元の履歴グラフ（同じ 48 時間・横スクロール・吹き出し）に、全部の項目を重ねて描く。
+// 単位がばらばらなので、線の高さは項目ごとの 48 時間の最低〜最高を 0〜1 にそろえる。
+// 動きの小さい項目（地温 0.5℃・EC 20 など）を目いっぱい伸ばすと大きく動いたように見えるので、
+// 最小の幅（minSpan）より狭いときは、その幅のまん中に置く。色は各タブと同じ。判定はしない（見るだけ）
+const CHART_ALL_DEFS = [
+  // 空気まとめ: 気温・湿度・日射
+  { key: 'temp',     name: '気温',     unit: '℃',     digits: 1, color: '#ff6b35', minSpan: 10 },
+  { key: 'hum',      name: '湿度',     unit: '%',     digits: 0, color: '#007aff', minSpan: 20 },
+  { key: 'solar',    name: '日射',     unit: 'W/m²',  digits: 0, color: '#f59e0b', minSpan: 200, dash: true },
+  // 土まとめ: 地温・水分・EC・pH
+  { key: 'soiltemp', name: '地温',     unit: '℃',     digits: 1, color: '#d97706', minSpan: 1,   soil: true },
+  { key: 'soil',     name: '土壌水分', unit: '%',     digits: 0, color: '#34c759', minSpan: 5,   soil: true },
+  { key: 'soilec',   name: 'EC',       unit: 'μS/cm', digits: 0, color: '#5856d6', minSpan: 40,  soil: true },
+  { key: 'soilph',   name: 'pH',       unit: '',      digits: 1, color: '#ec4899', minSpan: 0.5,   soil: true },
+];
+let chartAllHidden = new Set();   // 消している線の key（この端末に保存）
+try { chartAllHidden = new Set(JSON.parse(localStorage.getItem('chartAllHidden') || '[]')); } catch (e) { /* 読めなければ全部出す */ }
+
+// set = 'airset'（気温・湿度・日射）か 'soilset'（地温・水分・EC・pH）。
+// 空気は空気の時間軸（timeLabels）、土は土の時間軸（soilTimeLabels）のまま返す
+function chartSetTimes(set) { return set === 'soilset' ? soilTimeLabels : timeLabels; }
+function chartAllSeries(set) {
+  const air = { temp: tempHistory, hum: humHistory, solar: solarHistory };
+  const soilArr = { soiltemp: soilTempHistory, soil: soilHistory, soilec: soilEcHistory, soilph: soilPhHistory };
+  const times = chartSetTimes(set);
+  const out = [];
+  for (const d of CHART_ALL_DEFS.filter(x => set === 'soilset' ? x.soil : !x.soil)) {
+    const arr = ((d.soil ? soilArr : air)[d.key] || []).slice(0, times.length);
+    const vals = arr.filter(v => v !== null && v !== undefined && !isNaN(v));
+    if (vals.length < 2) continue;   // データの無い項目は線も札も出さない
+    const lo = Math.min(...vals), hi = Math.max(...vals);
+    const span = Math.max(hi - lo, d.minSpan) || 1;
+    const base = (lo + hi) / 2 - span / 2;
+    const norm = arr.map(v => v === null || v === undefined || isNaN(v) ? null : (v - base) / span);
+    let lastI = -1;
+    arr.forEach((v, i) => { if (v !== null && v !== undefined && !isNaN(v)) lastI = i; });
+    out.push({ ...d, arr, norm, lo, hi, lastT: lastI >= 0 && times[lastI] ? times[lastI].getTime() : null, lastV: lastI >= 0 ? arr[lastI] : null });
+  }
+  return out;
+}
+
+function chartAllSaveHidden() {
+  try { localStorage.setItem('chartAllHidden', JSON.stringify([...chartAllHidden])); } catch (e) { /* 保存できなくても表示はする */ }
+}
+
+// 札（色・名前・いまの値・48 時間の最低〜最高）。さわるとその線を消す・出す
+function renderChartAllChips(series) {
+  const box = document.getElementById('chartAllChips');
+  if (!box) return;
+  box.replaceChildren();
+  box.classList.toggle('four', series.length >= 4);
+  series.forEach(sr => {
+    const off = chartAllHidden.has(sr.key);
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chart-all-chip' + (off ? ' off' : '');
+    b.setAttribute('aria-pressed', off ? 'false' : 'true');
+    b.style.setProperty('--c', sr.color);
+    const top = document.createElement('span');
+    top.className = 'chart-all-chip-top';
+    const mark = document.createElement('i');
+    if (sr.dash) mark.className = 'dash';
+    const nm = document.createElement('span');
+    nm.className = 'chart-all-chip-name';
+    nm.textContent = sr.name;
+    top.append(mark, nm);
+    const val = document.createElement('span');
+    val.className = 'chart-all-chip-val';
+    // いまの値: 止まっている・点検中のセンサーは古い値を出さない
+    const stale = sr.lastT === null || Date.now() - sr.lastT > PEPPER_TARGETS.sensorStale.stop * 60000;
+    if (stale) {
+      val.classList.add('none');
+      val.textContent = '届いていない';
+    } else {
+      val.append(Number(sr.lastV).toFixed(sr.digits));
+      if (sr.unit) { const u = document.createElement('small'); u.textContent = sr.unit; val.append(u); }
+    }
+    const rng = document.createElement('span');
+    rng.className = 'chart-all-chip-range';
+    rng.textContent = `${sr.lo.toFixed(sr.digits)}〜${sr.hi.toFixed(sr.digits)}`;
+    b.append(top, val, rng);
+    b.addEventListener('click', () => {
+      if (chartAllHidden.has(sr.key)) chartAllHidden.delete(sr.key); else chartAllHidden.add(sr.key);
+      chartAllSaveHidden();
+      updateChart();
+    });
+    box.appendChild(b);
+  });
+}
+
 function switchChart(mode) {
   hideChartTip();   // 系列が変わるので吹き出しは消す
   chartMode = mode;
@@ -3104,6 +3258,14 @@ function updateChart() {
   else if (chartMode === 'vpd')  { data = vpdHistory;  color = '#af52de'; unit = 'g/m³'; }
   else if (chartMode === 'co2')  { data = co2History;  color = '#0a84d6'; unit = 'ppm'; }
   else if (chartMode === 'solar') { data = solarHistory; color = '#f59e0b'; unit = 'W/m²'; }
+  else if (chartMode === 'airset')  { data = tempHistory; color = '#1c1c1e'; unit = ''; }      // 空気まとめ: 時間軸は空気の軸
+  else if (chartMode === 'soilset') { data = soilTempHistory; color = '#1c1c1e'; unit = ''; }  // 土まとめ: 時間軸は土の軸
+
+  // まとめのときは、最高/平均/最低 の代わりに札を出す
+  const allMode = chartMode === 'airset' || chartMode === 'soilset';
+  document.getElementById('chartAllBox').style.display = allMode ? '' : 'none';
+  document.getElementById('chartInfo').style.display = allMode ? 'none' : '';
+  if (allMode) renderChartAllChips(chartAllSeries(chartMode));
 
   // 凡例の表示切替（気温・湿度のみ表示）
   const legend = document.getElementById('chartLegend');
