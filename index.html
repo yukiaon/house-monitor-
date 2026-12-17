@@ -188,6 +188,8 @@ small { font-size: 0.8rem; }
 .diag-cause  { font-size: 0.9rem; color: var(--text-secondary); line-height: 1.45; margin-top: 2px; }
 .diag-action { font-size: 0.9rem; color: var(--accent-red); line-height: 1.45; margin-top: 1px; }
 
+/* 日射のカード: 万lx に直した目安（値の下に小さく） */
+.solar-lux { font-size: 0.9rem; color: var(--text-secondary); margin: -2px 0 6px; }
 /* メトリクス: 項目ごとに1枚 (現在値 + 北側/南側 + 本日の最高/最低)。スマホ1列 / PC2列 */
 .metrics-grid { display: grid; grid-template-columns: 1fr; gap: 14px; }
 .metric-card {
@@ -1158,6 +1160,28 @@ canvas#chart { height: 210px !important; display: block; width: 100% !important;
         </div>
       </div>
       <div class="metric-status status-normal today-status" id="todayMaxCo2Status">--</div>
+    </div>
+    <!-- ☀️ 日射: 気温・湿度などと同じ形で数字を出す（2026-12-17 オーナー「日射量を他の数字のように分かりやすく」）。
+         日射センサー（esp32_05）のデータが届いていれば出す。光飽和点の目安と比べるだけで判定はしない -->
+    <div class="metric-card solar" id="solarMetric" style="--metric-accent:#f59e0b; display:none;">
+      <div class="metric-head"><span class="metric-icon">☀️</span><span class="metric-label">日射（いまの光の強さ）</span></div>
+      <div class="metric-value" id="solarVal" style="color:#d97706;">--<span class="metric-unit">W/m²</span></div>
+      <div class="solar-lux" id="solarLux"></div>
+      <div class="metric-trend" id="solarTrend"><span class="metric-trend-label">30分前の値なし</span></div>
+      <div class="metric-badges">
+        <div class="metric-status status-normal" id="solarStatus">--</div>
+      </div>
+      <div class="stat-tiles">
+        <div class="stat-tile">
+          <div class="stat-tile-label">今日の最高</div>
+          <div class="stat-tile-val" id="todayMaxSolar" style="color:#d97706;">--<span class="stat-tile-unit">W/m²</span></div>
+        </div>
+        <div class="stat-tile">
+          <div class="stat-tile-label">今日の日射量</div>
+          <div class="stat-tile-val" id="todaySolarMj" style="color:#f59e0b;">--<span class="stat-tile-unit">MJ/m²</span></div>
+        </div>
+      </div>
+      <div class="metric-status status-normal today-status" id="solarYesterday" style="display:none;">--</div>
     </div>
   </div>
 
@@ -4839,6 +4863,58 @@ function renderLightUse(rows, solarRows, solarDaily, jmaDays, now) {
   add('今日（今まで）', today, todayStart, now + 1, mjToday == null ? '' : '日射 ' + mjToday.toFixed(1) + ' MJ');
 }
 
+// ☀️ 日射のカード: いまの値・30分前との差・光飽和点の目安との位置・今日の最高・今日の日射量・昨日の日射量
+// 万lx への換算は PEPPER_TARGETS.solarSat の注と同じ（PAR = 日射の 45〜50% → 間をとって 47.5%、1 klx = 4.05 W/m²(PAR)）。目安の値
+function solarToManLx(w) { return w * 0.475 / 4.05 / 10; }
+function renderSolarMetric(solarRows, solarDaily, solarNow, mjToday, todayStart, daytime) {
+  const card = document.getElementById('solarMetric');
+  if (!card) return;
+  card.style.display = '';
+  const SAT = PEPPER_TARGETS.solarSat;
+  const unitSpan = (u) => { const sp = document.createElement('span'); sp.className = 'metric-unit'; sp.textContent = u; return sp; };
+  const tileUnit = (u) => { const sp = document.createElement('span'); sp.className = 'stat-tile-unit'; sp.textContent = u; return sp; };
+
+  // いまの値（40分より古ければ出さない）
+  const valEl = document.getElementById('solarVal');
+  valEl.replaceChildren(solarNow == null ? '--' : String(Math.round(solarNow)), unitSpan('W/m²'));
+  const lux = document.getElementById('solarLux');
+  lux.textContent = solarNow != null && daytime && solarNow >= 1
+    ? `約${solarToManLx(solarNow).toFixed(1)}万lx（光飽和点の目安 3〜4万lx）` : '';
+
+  // 光飽和点の目安との位置（判定ではない。「光と環境の評価」の 光の強さ と同じ区切り）
+  const st = document.getElementById('solarStatus');
+  let label, cls;
+  if (solarNow == null) { label = 'データが届いていない'; cls = 'status-wait'; }
+  else if (!daytime) { label = '🌙 夜'; cls = 'status-wait'; }
+  else if (solarNow < SAT.min) { label = '🌥️ 目安より弱い光'; cls = 'status-wait'; }
+  else if (solarNow <= SAT.max) { label = '☀️ 目安くらいの光'; cls = 'status-normal'; }
+  else { label = '☀️ 目安より強い光'; cls = 'status-normal'; }
+  st.textContent = label;
+  st.className = 'metric-status ' + cls;
+
+  // 30分前との差（気温などと同じ: 値のある いちばん新しい行と、その 30分〜1時間前の行）
+  const ts = (r) => new Date(r.created).getTime();
+  let diffW = null;
+  if (solarNow != null && solarRows.length) {
+    const tNow = ts(solarRows[0]);
+    const old = solarRows.find(r => { const t = ts(r); return t <= tNow - 30 * 60000 && t >= tNow - 60 * 60000; });
+    if (old) diffW = parseFloat(solarRows[0].d8) - parseFloat(old.d8);
+  }
+  setTrend('solarTrend', diffW, 'W/m²', 0, false);
+
+  // 今日の最高・今日の日射量（0時から今まで）
+  const todayW = solarRows.filter(r => ts(r) >= todayStart).map(r => parseFloat(r.d8));
+  document.getElementById('todayMaxSolar').replaceChildren(todayW.length ? String(Math.round(Math.max(...todayW))) : '--', tileUnit('W/m²'));
+  document.getElementById('todaySolarMj').replaceChildren(mjToday == null ? '--' : mjToday.toFixed(1), tileUnit('MJ/m²'));
+
+  // 昨日の日射量（1日分そろっている日だけ）
+  const yEl = document.getElementById('solarYesterday');
+  const yDate = solarJstDate(new Date(Date.now() - 86400000));
+  const y = (solarDaily || []).find(r => r.date === yDate && r.inside_mj != null && (r.sample_count ?? 0) >= LIGHT_DAY_MIN_SAMPLES);
+  yEl.style.display = y ? '' : 'none';
+  if (y) { yEl.textContent = `昨日の日射量は ${Number(y.inside_mj).toFixed(1)} MJ/m²`; yEl.className = 'metric-status today-status status-normal'; }
+}
+
 async function renderSolar(rows) {
   const card = document.getElementById('solarCard');
   const tab  = document.getElementById('chartTabSolar');
@@ -4849,6 +4925,8 @@ async function renderSolar(rows) {
   try { solarDaily = await fetchSolarDaily(); solarReady = true; } catch (e) { /* 0024 未適用・通信失敗 */ }
   if (!solarReady && solarRows.length === 0) {
     card.style.display = 'none';
+    const sm = document.getElementById('solarMetric');
+    if (sm) sm.style.display = 'none';
     if (tab) tab.style.display = 'none';
     return;
   }
@@ -4920,6 +4998,9 @@ async function renderSolar(rows) {
     setChip('lightRowCo2', '外気より低い（不足）', 'status-warn');
     issues.push([4, '日中のCO2が外気より低くなっています', '外気並み（400ppm）以上を保つと増収した記録があります（岩手県・宮崎県）']);
   } else setChip('lightRowCo2', '外の空気と同じかそれ以上', 'status-normal');
+
+  // ---- ☀️ 日射のカード（気温・湿度などと同じ形）----
+  renderSolarMetric(solarRows, solarDaily, solarNow, mjToday, todayStart, daytime);
 
   // ---- 光の強さ (光飽和点の目安 3〜4万lx ≒ 220〜360 W/m²。判定ではなく目安との位置) ----
   const SAT = PEPPER_TARGETS.solarSat;
