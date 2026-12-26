@@ -3175,11 +3175,13 @@ if (document.readyState === 'loading') {
 // 元の履歴グラフ（同じ 48 時間・横スクロール・吹き出し）に、全部の項目を重ねて描く。
 // 単位がばらばらなので、線の高さは項目ごとの 48 時間の最低〜最高を 0〜1 にそろえる。
 // 動きの小さい項目（地温 0.5℃・EC 20 など）を目いっぱい伸ばすと大きく動いたように見えるので、
-// 最小の幅（minSpan）より狭いときは、その幅のまん中に置く。色は各タブと同じ。判定はしない（見るだけ）
+// 最小の幅（minSpan）より狭いときは、その幅のまん中に置く。色は各タブと同じ（空気まとめの CO2 だけ別）。判定はしない（見るだけ）
 const CHART_ALL_DEFS = [
-  // 空気まとめ: 気温・湿度・日射
+  // 空気まとめ: 気温・湿度・CO2・日射（CO2 は 2026-12-27 オーナー「空気まとめのところに co2 を入れて」）
+  // CO2 だけはタブの色（青）だと湿度と見分けられないので緑にする
   { key: 'temp',     name: '気温',     unit: '℃',     digits: 1, color: '#ff6b35', minSpan: 10 },
   { key: 'hum',      name: '湿度',     unit: '%',     digits: 0, color: '#007aff', minSpan: 20 },
+  { key: 'co2',      name: 'CO2',      unit: 'ppm',   digits: 0, color: '#15803d', minSpan: 300 },
   { key: 'solar',    name: '日射',     unit: 'W/m²',  digits: 0, color: '#f59e0b', minSpan: 200, dash: true },
   // 土まとめ: 地温・水分・EC・pH
   { key: 'soiltemp', name: '地温',     unit: '℃',     digits: 1, color: '#d97706', minSpan: 1,   soil: true },
@@ -3190,11 +3192,11 @@ const CHART_ALL_DEFS = [
 let chartAllHidden = new Set();   // 消している線の key（この端末に保存）
 try { chartAllHidden = new Set(JSON.parse(localStorage.getItem('chartAllHidden') || '[]')); } catch (e) { /* 読めなければ全部出す */ }
 
-// set = 'airset'（気温・湿度・日射）か 'soilset'（地温・水分・EC・pH）。
+// set = 'airset'（気温・湿度・CO2・日射）か 'soilset'（地温・水分・EC・pH）。
 // 空気は空気の時間軸（timeLabels）、土は土の時間軸（soilTimeLabels）のまま返す
 function chartSetTimes(set) { return set === 'soilset' ? soilTimeLabels : timeLabels; }
 function chartAllSeries(set) {
-  const air = { temp: tempHistory, hum: humHistory, solar: solarHistory };
+  const air = { temp: tempHistory, hum: humHistory, co2: co2History, solar: solarHistory };
   const soilArr = { soiltemp: soilTempHistory, soil: soilHistory, soilec: soilEcHistory, soilph: soilPhHistory };
   const times = chartSetTimes(set);
   const out = [];
